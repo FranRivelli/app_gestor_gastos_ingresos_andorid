@@ -1,26 +1,37 @@
 name: Supabase keep-alive
 
-# El plan gratis de Supabase pausa el proyecto tras ~7 días sin actividad.
-# Este job hace una request barata a la API cada 3 días para que cuente como
-# actividad. Usa los secrets SUPABASE_URL y SUPABASE_PUBLISHABLE_KEY del repo
-# (el repo es público: no poner valores acá).
+# El plan gratis de Supabase pausa el proyecto si en la última semana tuvo
+# poca actividad de base de datos. Según su documentación, "unos pocos
+# requests por día" alcanzan; un ping cada 3 días NO alcanzó (el proyecto se
+# pausó igual con pings devolviendo HTTP 200). Por eso este job corre cada 6
+# horas (4 veces por día) y en cada corrida hace varias consultas reales a la
+# base. Usa los secrets SUPABASE_URL y SUPABASE_PUBLISHABLE_KEY del repo (el
+# repo es público: no poner valores acá).
 
 on:
   schedule:
-    - cron: "17 9 */3 * *"
+    - cron: "17 */6 * * *"
   workflow_dispatch:
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping a la API de Supabase
+      - name: Consultas a la API de Supabase
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
         run: |
-          status=$(curl -s -o /dev/null -w "%{http_code}" \
-            "$SUPABASE_URL/rest/v1/categorias?select=id&limit=1" \
-            -H "apikey: $SUPABASE_PUBLISHABLE_KEY")
-          echo "HTTP $status"
-          if [ "$status" -ge 500 ] || [ "$status" -eq 000 ]; then exit 1; fi
+          fallos=0
+          for tabla in categorias movimientos presupuestos categorias movimientos; do
+            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 20 \
+              "$SUPABASE_URL/rest/v1/$tabla?select=id&limit=1" \
+              -H "apikey: $SUPABASE_PUBLISHABLE_KEY" || true)
+            echo "$tabla -> HTTP $status"
+            if [ "$status" -ge 500 ] 2>/dev/null || [ "$status" = "000" ] || [ -z "$status" ]; then
+              fallos=$((fallos + 1))
+            fi
+            sleep 3
+          done
+          echo "Consultas fallidas: $fallos"
+          if [ "$fallos" -gt 0 ]; then exit 1; fi
