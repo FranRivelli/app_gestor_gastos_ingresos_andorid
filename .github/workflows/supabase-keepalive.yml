@@ -13,10 +13,21 @@ on:
     - cron: "17 */6 * * *"
   workflow_dispatch:
 
+permissions:
+  actions: write
+
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
+      # GitHub desactiva los workflows programados de un repo público tras 60
+      # días sin actividad. Reactivarlo por API en cada corrida reinicia ese
+      # contador sin ensuciar el historial con commits.
+      - name: Reiniciar el contador de 60 días de GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable supabase-keepalive.yml --repo "$GITHUB_REPOSITORY"
+
       - name: Consultas a la API de Supabase
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
